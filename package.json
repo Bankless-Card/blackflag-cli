@@ -1,0 +1,45 @@
+{
+  "name": "blackflag-monthly-disbursement",
+  "version": "1.0.0",
+  "description": "Automate monthly workflow of processing Snapshot votes and proposing Safe multisig transactions for disbursements",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "preview": "tsx src/index.ts preview",
+    "disburse": "tsx src/index.ts run",
+    "sheets-only": "tsx src/index.ts sheets-only",
+    "safe-only": "tsx src/index.ts safe-only",
+    "server": "tsx src/server.ts"
+  },
+  "keywords": [
+    "snapshot",
+    "safe",
+    "disbursement",
+    "web3",
+    "base"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@safe-global/api-kit": "^4.0.1",
+    "@safe-global/protocol-kit": "^6.1.2",
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.0.10",
+    "@walletconnect/sign-client": "^2.23.4",
+    "@walletconnect/types": "^2.23.4",
+    "commander": "^14.0.2",
+    "dotenv": "^17.2.3",
+    "express": "^5.2.1",
+    "googleapis": "^170.1.0",
+    "qrcode-terminal": "^0.12.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "viem": "^2.45.0"
+  },
+  "devDependencies": {
+    "@types/qrcode-terminal": "^0.12.2"
+  }
+}
