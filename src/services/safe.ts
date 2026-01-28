@@ -305,24 +305,48 @@ export async function proposeTransaction(
     console.log('\nProposing transaction to Safe...');
     console.log(`Safe address: ${config.safe.address}`);
     console.log(`Sender address: ${signerAddress}`);
+    console.log(`Safe TX Hash: ${safeTxHash}`);
+    console.log(`Signature: ${adjustedSignature}`);
+    console.log(`Transaction data:`, JSON.stringify(safeTransaction.data, null, 2));
 
-    try {
-      // Propose the transaction to the Safe API
-      await apiKit.proposeTransaction({
-        safeAddress: config.safe.address,
-        safeTransactionData: safeTransaction.data,
-        safeTxHash,
-        senderAddress: signerAddress,
-        senderSignature: adjustedSignature,
-      });
-    } catch (proposeError: any) {
-      console.error('Propose transaction error details:', proposeError?.message || proposeError);
-      if (proposeError?.response) {
-        console.error('Response status:', proposeError.response.status);
-        console.error('Response data:', JSON.stringify(proposeError.response.data, null, 2));
+    // Try direct API call to see actual error
+    const txServiceUrl = 'https://safe-transaction-base.safe.global';
+    const proposalBody = {
+      to: safeTransaction.data.to,
+      value: safeTransaction.data.value,
+      data: safeTransaction.data.data,
+      operation: safeTransaction.data.operation,
+      baseGas: safeTransaction.data.baseGas,
+      gasPrice: safeTransaction.data.gasPrice,
+      gasToken: safeTransaction.data.gasToken,
+      refundReceiver: safeTransaction.data.refundReceiver,
+      nonce: safeTransaction.data.nonce,
+      safeTxGas: safeTransaction.data.safeTxGas,
+      contractTransactionHash: safeTxHash,
+      sender: signerAddress,
+      signature: adjustedSignature,
+      origin: 'Blackflag Disbursement CLI',
+    };
+
+    console.log('Making direct API call...');
+    const response = await fetch(
+      `${txServiceUrl}/api/v1/safes/${config.safe.address}/multisig-transactions/`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(proposalBody),
       }
-      throw proposeError;
+    );
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error(`API Error ${response.status}: ${errorText}`);
+      throw new Error(`Safe API error: ${response.status} - ${errorText}`);
     }
+
+    console.log('Transaction proposed via direct API call!');
 
     console.log(`\nTransaction proposed successfully!`);
     console.log(`Safe TX Hash: ${safeTxHash}`);
