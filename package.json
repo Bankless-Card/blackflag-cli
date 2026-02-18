@@ -12,7 +12,8 @@
     "disburse": "tsx src/index.ts run",
     "sheets-only": "tsx src/index.ts sheets-only",
     "safe-only": "tsx src/index.ts safe-only",
-    "server": "tsx src/server.ts"
+    "server": "tsx src/server.ts",
+    "withdraw-yield": "tsx src/index.ts withdraw-yield"
   },
   "keywords": [
     "snapshot",

@@ -22,7 +22,7 @@ const ERC20_ABI = [
   },
 ] as const;
 
-interface SafeTransactionData {
+export interface SafeTransactionData {
   to: string;
   value: string;
   data: string;
@@ -254,16 +254,14 @@ function adjustSignatureForSafe(signature: string): string {
   return '0x' + r + s + v.toString(16).padStart(2, '0');
 }
 
-export async function proposeTransaction(
-  allocations: Allocation[]
+export async function proposeSafeTransactions(
+  transactions: SafeTransactionData[]
 ): Promise<SafeTransactionResult> {
-  const { protocolKit, apiKit } = await initializeSafe();
-
-  const transactions = buildBatchTransactions(allocations);
-
   if (transactions.length === 0) {
     throw new Error('No transactions to propose');
   }
+
+  const { protocolKit, apiKit } = await initializeSafe();
 
   console.log(`Building Safe transaction with ${transactions.length} transfers...`);
 
@@ -360,6 +358,13 @@ export async function proposeTransaction(
   } finally {
     await cleanupWalletConnect();
   }
+}
+
+export async function proposeTransaction(
+  allocations: Allocation[]
+): Promise<SafeTransactionResult> {
+  const transactions = buildBatchTransactions(allocations);
+  return proposeSafeTransactions(transactions);
 }
 
 export async function getSafeInfo(): Promise<{

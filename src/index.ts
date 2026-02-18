@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
+import * as readline from 'readline';
 import { config, validateConfig } from './config.js';
 import { fetchVoteData, getLatestProposal } from './services/snapshot.js';
 import { fetchRecipients } from './services/tally.js';
 import { calculateDisbursement, formatAllocationsSummary } from './services/calculator.js';
 import { readPoolAmounts, writeAllSheets, readAllocationsFromSheet, extractMonthYear, updateSnapshotSummaryStatus } from './services/sheets.js';
-import { proposeTransaction, getSafeInfo, getTokenBalances } from './services/safe.js';
+import { proposeTransaction, proposeSafeTransactions, getSafeInfo, getTokenBalances } from './services/safe.js';
+import { getVaultYieldInfo, buildWithdrawTransactions, formatYieldSummary } from './services/vault.js';
 import type { DisbursementResult } from './types/index.js';
 
 const program = new Command();
@@ -173,6 +175,63 @@ program
       const balances = await getTokenBalances();
       console.log(`USDC: ${balances.usdc}`);
       console.log(`WETH: ${balances.weth}`);
+    } catch (error) {
+      console.error('Error:', error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  });
+
+function askConfirmation(question: string): Promise<boolean> {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  return new Promise((resolve) => {
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.toLowerCase() === 'y' || answer.toLowerCase() === 'yes');
+    });
+  });
+}
+
+program
+  .command('withdraw-yield')
+  .description('Withdraw accumulated yield from PoolTogether vaults')
+  .option('--dry-run', 'Show yield info without proposing transactions')
+  .action(async (options) => {
+    try {
+      validateConfig();
+
+      console.log('Fetching vault yield info...\n');
+      const vaults = await getVaultYieldInfo();
+
+      console.log(formatYieldSummary(vaults));
+
+      const transactions = buildWithdrawTransactions(vaults);
+
+      if (transactions.length === 0) {
+        console.log('No yield available to withdraw.');
+        return;
+      }
+
+      if (options.dryRun) {
+        console.log(`[DRY RUN] Would propose ${transactions.length} withdrawal transaction(s)`);
+        return;
+      }
+
+      const confirmed = await askConfirmation('Propose withdrawal transactions to Safe? (y/n) ');
+      if (!confirmed) {
+        console.log('Aborted.');
+        return;
+      }
+
+      console.log('\nProposing Safe transaction...');
+      const txResult = await proposeSafeTransactions(transactions);
+      console.log(`\nTransaction proposed!`);
+      console.log(`Safe TX Hash: ${txResult.safeTxHash}`);
+      console.log(`Transactions: ${txResult.transactionCount}`);
+      process.exit(0);
     } catch (error) {
       console.error('Error:', error instanceof Error ? error.message : error);
       process.exit(1);
