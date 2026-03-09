@@ -1,28 +1,37 @@
 # Black Flag Monthly Disbursement Automation
 
-Automate the monthly workflow of processing Snapshot votes, updating Google Sheets, and proposing Safe multisig transactions for USDC and WETH disbursements to event hosts on Base.
+Automate the monthly workflow of withdrawing vault yield, collecting event submissions, processing Snapshot votes, and proposing Safe multisig transactions for USDC and WETH disbursements to event hosts on Base.
 
 ## Architecture
 
 ```
-┌─────────────────┐     ┌─────────────────┐
-│  Snapshot API   │     │   Tally.so API  │
-│  (GraphQL)      │     │  (form data)    │
-└────────┬────────┘     └────────┬────────┘
-         │                       │
-         └───────────┬───────────┘
-                     ▼
-         ┌──────────────────────┐     ┌─────────────────┐
-         │  Disbursement        │────▶│  Google Sheets  │
-         │  Calculator          │     │  API            │
-         └──────────┬───────────┘     └─────────────────┘
-                    │
-                    ▼
-           ┌─────────────────┐
-           │  Safe TX API    │
-           │  (Base)         │
-           └─────────────────┘
+┌──────────────────┐    ┌─────────────────┐    ┌─────────────────────┐
+│  PoolTogether    │    │   Tally.so API  │    │   Snapshot API      │
+│  Vaults (Base)  │    │  (form data)    │    │   (GraphQL)         │
+└────────┬─────────┘    └────────┬────────┘    └──────────┬──────────┘
+         │                       │                         │
+         ▼                       ▼                         ▼
+   Phase 1: withdraw-yield  Phase 2: fetch-events    Phase 4: calculate
+         │                       │                         │
+         └───────────────────────┴─────────────────────────┘
+                                 │
+                                 ▼
+                      ┌─────────────────────┐
+                      │   Google Sheets     │  ← canonical data store
+                      │   (Events tab)      │
+                      └──────────┬──────────┘
+                                 │
+                                 ▼
+                         Phase 5: disburse
+                                 │
+                                 ▼
+                      ┌─────────────────────┐
+                      │  Safe TX API        │
+                      │  (Base)             │
+                      └─────────────────────┘
 ```
+
+Google Sheets is the canonical data store between phases. Each phase is independently runnable and idempotent.
 
 ## Setup
 
@@ -33,8 +42,6 @@ npm install
 ```
 
 ### 2. Configure Environment
-
-Copy the example environment file and fill in your credentials:
 
 ```bash
 cp .env.example .env
@@ -58,101 +65,121 @@ cp .env.example .env
 2. Generate an API key
 3. Note the form ID from your form URL: `tally.so/r/{FORM_ID}`
 
-#### Safe Signer Key
+#### WalletConnect
 
-- Export a private key for one of the Safe signers
-- This will be used to propose (not execute) transactions
-- Other signers will approve via Safe UI
+- A WalletConnect project ID is required for Safe transaction signing
+- Create a project at [cloud.walletconnect.com](https://cloud.walletconnect.com)
 
 ### 4. Google Sheets Setup
 
-Your spreadsheet should have:
+Your spreadsheet needs these tabs:
 
-- **Pool** tab: Contains USDC and WETH pool amounts to distribute
-  - Column A: Label (e.g., "USDC", "WETH")
-  - Column B: Amount
+- **Snapshot Summary** — one row per month, used by Phase 1 and Phase 5
+  - Col B: status (`yield pending` → `yield tx submitted` → `tx submitted`)
+  - Col C: month/year (e.g., `Jan 2026`)
+  - Col D: USDC disbursement amount *(edit manually to set the 90% amount before Phase 4)*
+  - Col E: WETH disbursement amount *(edit manually to set the 90% amount before Phase 4)*
 
-The script will create/update these tabs:
-- **Snapshot Summary**: Proposal details and totals
-- **Vote Reconcile**: Vote breakdown per recipient
-- **Accounting**: Transfer records (2 rows per recipient)
+- **Events** — one row per submitted event, written by Phase 2, updated by Phase 4
+  - Col A: Month (e.g., `Jan 2026`)
+  - Col B: Attendees
+  - Col C: Host (Farcaster handle)
+  - Col D: Location
+  - Col E: Event name
+  - Col F: Wallet address
+  - Col G: Submission ID *(used for idempotency — do not edit)*
+  - Col H: Status *(leave blank for active; set to `disqualified` to exclude from disbursement)*
+  - Col I: Vote % *(written by Phase 4)*
+  - Col J: USDC amount *(written by Phase 4)*
+  - Col K: WETH amount *(written by Phase 4)*
 
-## Usage
+## Monthly Workflow
 
-### CLI Commands
+### Phase 1 — Withdraw Yield
+
+Fetches yield from PoolTogether vaults and proposes a Safe withdrawal transaction. Writes raw yield amounts to the Snapshot Summary tab.
 
 ```bash
-# Preview allocations without making any changes
-npm run preview
+npm run withdraw-yield
 
-# Full workflow: fetch data → calculate → update sheets → propose Safe tx
+# Preview without proposing a transaction
+npm run withdraw-yield -- --dry-run
+```
+
+After this runs, **manually edit columns D & E** in the Snapshot Summary tab to set the 90% disbursement amounts before running Phase 4.
+
+**Idempotent:** aborts if `yield tx submitted` is already recorded for the current month.
+
+---
+
+### Phase 2 — Fetch Events
+
+Fetches event submissions from Tally and writes them to the Events tab (columns A–H).
+
+```bash
+npm run fetch-events
+
+# Target a specific month (defaults to previous calendar month)
+npm run fetch-events -- --month "Jan 2026"
+```
+
+After this runs, review the Events tab and set column H to `disqualified` for any events to exclude.
+
+**Idempotent:** skips submissions whose ID (column G) is already present in the sheet.
+
+---
+
+### Phase 3 — Snapshot Vote
+
+Create the Snapshot proposal manually. The vote choices should match the event names in column E of the Events tab.
+
+---
+
+### Phase 4 — Calculate Allocations
+
+Fetches the latest closed Snapshot proposal, matches votes to Events tab entries, calculates allocations, and writes vote%, USDC, and WETH amounts back to the Events tab (columns I–K).
+
+```bash
+npm run calculate
+
+# Target a specific month
+npm run calculate -- --month "Jan 2026"
+```
+
+**Idempotent:** warns and asks for confirmation before overwriting existing calculations.
+
+---
+
+### Phase 5 — Disburse
+
+Reads calculated allocations from the Events tab and proposes a Safe batch transfer transaction.
+
+```bash
 npm run disburse
 
-# Only update Google Sheets (skip Safe proposal)
-npm run sheets-only
-
-# Only propose Safe transaction (read from existing sheet)
-npm run safe-only
-
-# Check status of all services
-npx tsx src/index.ts status
+# Preview without proposing a transaction
+npm run disburse -- --dry-run
 ```
 
-### HTTP API (Optional)
+**Idempotent:** aborts if `tx submitted` is already recorded in the Snapshot Summary tab for the current month.
 
-Start the server:
-
-```bash
-npm run server
-```
-
-Endpoints:
-
-- `GET /status` - Health check and Safe status
-- `GET /preview` - Preview current disbursement calculation
-- `POST /disburse` - Execute disbursement workflow
-  - Body options: `{ dryRun: boolean, skipSheets: boolean, skipSafe: boolean }`
-
-## Data Flow
-
-1. **Tally.so** → Recipient names + wallet addresses (from form submissions)
-2. **Snapshot** → Vote results per recipient/choice
-3. **Google Sheets** → Read pool amounts (USDC/WETH totals), write results
-4. **Calculator** → Match recipients, calculate allocations
-5. **Safe** → Propose batch transfer transactions
+---
 
 ## Matching Logic
 
-The calculator matches Snapshot choice names to Tally form recipients by:
+Phase 4 matches Snapshot choice names to event names (Events tab column E) by:
 
-1. Exact match (case-insensitive)
-2. Partial match (choice contains recipient name or vice versa)
+1. Exact match (case-insensitive, normalized whitespace)
+2. Partial match (choice contains event name or vice versa)
 
-Unmatched choices or recipients are logged as warnings.
+Unmatched choices or events are logged as warnings.
 
 ## Development
 
 ```bash
-# Run in development mode
-npm run dev preview
+# Type-check without building
+npx tsc --noEmit
 
 # Build TypeScript
 npm run build
-
-# Run compiled JS
-npm start
 ```
-
-## Verification
-
-1. **Preview command**: Run `npm run preview` to verify:
-   - Snapshot data extraction works
-   - Tally form data is fetched
-   - Recipients match between systems
-   - Allocations calculate correctly
-
-2. **Sheets test**: Run `npm run sheets-only`, verify spreadsheet tabs update correctly
-
-3. **Safe test**: Run `npm run safe-only`, verify transaction appears in Safe UI
-
-4. **End-to-end**: Run `npm run disburse` for full workflow

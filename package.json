@@ -8,12 +8,14 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
+    "withdraw-yield": "tsx src/index.ts withdraw-yield",
+    "fetch-events": "tsx src/index.ts fetch-events",
+    "calculate": "tsx src/index.ts calculate",
+    "disburse": "tsx src/index.ts disburse",
     "preview": "tsx src/index.ts preview",
-    "disburse": "tsx src/index.ts run",
     "sheets-only": "tsx src/index.ts sheets-only",
     "safe-only": "tsx src/index.ts safe-only",
-    "server": "tsx src/server.ts",
-    "withdraw-yield": "tsx src/index.ts withdraw-yield"
+    "server": "tsx src/server.ts"
   },
   "keywords": [
     "snapshot",

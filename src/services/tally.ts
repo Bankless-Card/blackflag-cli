@@ -165,6 +165,9 @@ export async function parseSubmission(
   // Optional fields - be specific to avoid matching wrong questions
   const eventName = getAnswerByTitle(responses, questionMap, 'event called') || undefined;
   const eventDate = getAnswerByTitle(responses, questionMap, 'When was the event') || undefined;
+  const location = getAnswerByTitle(responses, questionMap, 'Where was the event') || undefined;
+  const attendeesStr = getAnswerByTitle(responses, questionMap, 'How many people attended');
+  const attendees = attendeesStr ? (parseInt(attendeesStr, 10) || undefined) : undefined;
 
   // Use the wallet address if valid, otherwise use a placeholder
   const finalWalletAddress = isValidEthAddress(walletAddress)
@@ -177,7 +180,52 @@ export async function parseSubmission(
     eventName,
     eventDate,
     submissionDate: submittedAt,
+    submissionId: submission.id,
+    attendees,
+    location,
   };
+}
+
+const MONTH_FULL = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Parse a date string from Tally into "Mon YYYY" format (e.g., "Feb 2025").
+// Returns null if the date cannot be parsed.
+export function parseEventMonth(dateString: string): string | null {
+  if (!dateString) return null;
+
+  // Try ISO format: YYYY-MM or YYYY-MM-DD
+  const isoMatch = dateString.match(/^(\d{4})-(\d{2})/);
+  if (isoMatch) {
+    const monthIndex = parseInt(isoMatch[2], 10) - 1;
+    if (monthIndex >= 0 && monthIndex < 12) {
+      return `${MONTH_SHORT[monthIndex]} ${isoMatch[1]}`;
+    }
+  }
+
+  // Require a 4-digit year for text formats
+  const yearMatch = dateString.match(/\b(20\d{2})\b/);
+  if (!yearMatch) return null;
+  const year = yearMatch[1];
+
+  const lower = dateString.toLowerCase();
+
+  // Check full month names first to avoid partial matches (e.g. "mar" in "march")
+  for (let i = 0; i < MONTH_FULL.length; i++) {
+    if (lower.includes(MONTH_FULL[i])) {
+      return `${MONTH_SHORT[i]} ${year}`;
+    }
+  }
+
+  // Check short month names with word boundaries
+  for (let i = 0; i < MONTH_SHORT.length; i++) {
+    const abbr = MONTH_SHORT[i].toLowerCase();
+    if (new RegExp(`\\b${abbr}\\b`).test(lower)) {
+      return `${MONTH_SHORT[i]} ${year}`;
+    }
+  }
+
+  return null;
 }
 
 export async function fetchRecipients(): Promise<TallyRecipient[]> {

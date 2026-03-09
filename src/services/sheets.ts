@@ -1,6 +1,6 @@
 import { google, sheets_v4 } from 'googleapis';
 import { config } from '../config.js';
-import type { PoolAmounts, DisbursementResult, Allocation } from '../types/index.js';
+import type { PoolAmounts, DisbursementResult, Allocation, EventRecord } from '../types/index.js';
 
 let sheetsClient: sheets_v4.Sheets | null = null;
 
@@ -280,4 +280,237 @@ export async function writeAllSheets(result: DisbursementResult, monthYear: stri
   await writeAccounting(result.allocations);
 
   console.log('Successfully appended data to Google Sheets');
+}
+
+// ── Snapshot Summary helpers ─────────────────────────────────────────────────
+
+// Return the status string from column B for the given monthYear row (col C).
+// Returns '' if the row does not exist yet.
+export async function readSnapshotSummaryStatus(
+  monthYear: string,
+  sheetName = 'Snapshot Summary'
+): Promise<string> {
+  const client = await getClient();
+
+  const response = await client.spreadsheets.values.get({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!B:C`,
+  });
+
+  for (const row of response.data.values || []) {
+    const cellMonthYear = String(row[1] || '').trim();
+    if (cellMonthYear.toLowerCase() === monthYear.toLowerCase()) {
+      return String(row[0] || '').trim();
+    }
+  }
+
+  return '';
+}
+
+// Write (or overwrite) the yield row for a given monthYear in Snapshot Summary.
+// Columns written: B=status, C=monthYear, D=usdc, E=weth.
+export async function writeYieldToSnapshotSummary(
+  monthYear: string,
+  usdc: string,
+  weth: string,
+  status: string,
+  sheetName = 'Snapshot Summary'
+): Promise<void> {
+  const client = await getClient();
+
+  // Find existing row by scanning column C
+  const lookup = await client.spreadsheets.values.get({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!C:C`,
+  });
+
+  const rows = lookup.data.values || [];
+  let rowIndex = -1;
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim().toLowerCase() === monthYear.toLowerCase()) {
+      rowIndex = i + 1;
+      break;
+    }
+  }
+
+  if (rowIndex !== -1) {
+    // Update existing row — B=status, C=monthYear, D=usdc, E=weth
+    await client.spreadsheets.values.update({
+      spreadsheetId: config.google.spreadsheetId,
+      range: `${sheetName}!B${rowIndex}:E${rowIndex}`,
+      valueInputOption: 'USER_ENTERED',
+      requestBody: { values: [[status, monthYear, usdc, weth]] },
+    });
+    console.log(`Updated Snapshot Summary row ${rowIndex} for ${monthYear} (status: "${status}")`);
+  } else {
+    // Append a new row: A='', B=status, C=monthYear, D=usdc, E=weth
+    await client.spreadsheets.values.append({
+      spreadsheetId: config.google.spreadsheetId,
+      range: `${sheetName}!A:E`,
+      valueInputOption: 'USER_ENTERED',
+      insertDataOption: 'INSERT_ROWS',
+      requestBody: { values: [['', status, monthYear, usdc, weth]] },
+    });
+    console.log(`Appended Snapshot Summary row for ${monthYear} (status: "${status}")`);
+  }
+}
+
+// ── Events tab helpers ───────────────────────────────────────────────────────
+
+// Return all submission IDs already present in column G of the Events tab.
+export async function readEventSubmissionIds(
+  sheetName = 'Events'
+): Promise<Set<string>> {
+  const client = await getClient();
+
+  const response = await client.spreadsheets.values.get({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!G:G`,
+  });
+
+  const ids = new Set<string>();
+  for (const row of response.data.values || []) {
+    const id = String(row[0] || '').trim();
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+// Append one row per EventRecord to the Events tab (columns A–H).
+export async function writeEventsToSheet(
+  events: EventRecord[],
+  sheetName = 'Events'
+): Promise<void> {
+  if (events.length === 0) return;
+
+  const client = await getClient();
+
+  const rows = events.map(e => [
+    e.month,
+    e.attendees,
+    e.host,
+    e.location,
+    e.eventName,
+    e.walletAddress,
+    e.submissionId,
+    e.status,
+  ]);
+
+  await client.spreadsheets.values.append({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!A:H`,
+    valueInputOption: 'USER_ENTERED',
+    insertDataOption: 'INSERT_ROWS',
+    requestBody: { values: rows },
+  });
+}
+
+// Read all EventRecords for a given monthYear from the Events tab.
+// Skips rows where column H = "disqualified".
+// Sets rowIndex to the 1-based sheet row number for each record.
+export async function readEventsFromSheet(
+  monthYear: string,
+  sheetName = 'Events'
+): Promise<EventRecord[]> {
+  const client = await getClient();
+
+  const response = await client.spreadsheets.values.get({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!A:K`,
+  });
+
+  const results: EventRecord[] = [];
+  const rows = response.data.values || [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const rowMonth = String(row[0] || '').trim();
+    const status = String(row[7] || '').trim();
+
+    if (rowMonth.toLowerCase() !== monthYear.toLowerCase()) continue;
+    if (status.toLowerCase() === 'disqualified') continue;
+
+    const votePercentRaw = String(row[8] || '').replace('%', '').trim();
+    const usdcRaw = String(row[9] || '').trim();
+    const wethRaw = String(row[10] || '').trim();
+
+    results.push({
+      month: rowMonth,
+      attendees: parseFloat(String(row[1] || '0')) || 0,
+      host: String(row[2] || '').trim(),
+      location: String(row[3] || '').trim(),
+      eventName: String(row[4] || '').trim(),
+      walletAddress: String(row[5] || '').trim(),
+      submissionId: String(row[6] || '').trim(),
+      status,
+      votePercent: votePercentRaw ? (parseFloat(votePercentRaw) || undefined) : undefined,
+      usdcAmount: usdcRaw ? (parseFloat(usdcRaw) || undefined) : undefined,
+      wethAmount: wethRaw ? (parseFloat(wethRaw) || undefined) : undefined,
+      rowIndex: i + 1,
+    });
+  }
+
+  return results;
+}
+
+// Update columns I (vote%), J (USDC), K (WETH) for a specific sheet row.
+export async function updateEventCalculations(
+  rowIndex: number,
+  votePercent: number,
+  usdc: number,
+  weth: number,
+  sheetName = 'Events'
+): Promise<void> {
+  const client = await getClient();
+
+  await client.spreadsheets.values.update({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!I${rowIndex}:K${rowIndex}`,
+    valueInputOption: 'USER_ENTERED',
+    requestBody: {
+      values: [[`${votePercent.toFixed(2)}%`, usdc.toFixed(2), weth.toFixed(6)]],
+    },
+  });
+}
+
+// Build Allocation[] from the Events tab for the given monthYear.
+// Reads columns A–K; skips disqualified rows and rows with no USDC or WETH amount.
+export async function readCalculatedAllocations(
+  monthYear: string,
+  sheetName = 'Events'
+): Promise<Allocation[]> {
+  const client = await getClient();
+
+  const response = await client.spreadsheets.values.get({
+    spreadsheetId: config.google.spreadsheetId,
+    range: `${sheetName}!A:K`,
+  });
+
+  const allocations: Allocation[] = [];
+
+  for (const row of response.data.values || []) {
+    const rowMonth = String(row[0] || '').trim();
+    const status = String(row[7] || '').trim().toLowerCase();
+
+    if (rowMonth.toLowerCase() !== monthYear.toLowerCase()) continue;
+    if (status === 'disqualified') continue;
+
+    const usdc = parseFloat(String(row[9] || '0')) || 0;
+    const weth = parseFloat(String(row[10] || '0')) || 0;
+    if (usdc === 0 && weth === 0) continue;
+
+    const votePercent = parseFloat(String(row[8] || '0').replace('%', '')) || 0;
+
+    allocations.push({
+      recipient: String(row[4] || '').trim(),      // Col E: event name
+      recipientName: String(row[2] || '').trim(),  // Col C: host
+      address: String(row[5] || '').trim(),        // Col F: wallet
+      votes: 0,
+      votePercentage: votePercent,
+      usdcAmount: usdc,
+      wethAmount: weth,
+    });
+  }
+
+  return allocations;
 }

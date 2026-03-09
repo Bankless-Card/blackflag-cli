@@ -24,6 +24,24 @@ export interface TallyRecipient {
   eventName?: string;
   eventDate?: string;
   submissionDate: string;
+  submissionId?: string;
+  attendees?: number;
+  location?: string;
+}
+
+export interface EventRecord {
+  month: string;           // Col A — "Feb 2025"
+  attendees: number;       // Col B
+  host: string;            // Col C — Farcaster handle
+  location: string;        // Col D
+  eventName: string;       // Col E
+  walletAddress: string;   // Col F
+  submissionId: string;    // Col G
+  status: string;          // Col H — blank = active, "disqualified" = excluded
+  votePercent?: number;    // Col I — calculated in Phase 4
+  usdcAmount?: number;     // Col J — calculated in Phase 4
+  wethAmount?: number;     // Col K — calculated in Phase 4
+  rowIndex?: number;       // 1-indexed sheet row (set when reading from sheet)
 }
 
 export interface PoolAmounts {
